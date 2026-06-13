@@ -11,10 +11,35 @@ import pytest
 from core.execution.paper_broker import PaperBroker, StaleTickError
 
 
+def _state(bid: float = 1.10000, ask: float = 1.10002, *,
+           symbol: str = "EURUSD", connected: bool = True,
+           tick_time: float | None = None) -> dict:
+    """Build a /state response with a fresh-by-default tick."""
+    return {
+        "tick": {
+            "symbol": symbol,
+            "bid": bid,
+            "ask": ask,
+            "time": time.time() if tick_time is None else tick_time,
+        },
+        "account": {},
+        "connected": connected,
+    }
+
+
+def _set_state(bridge, *args, **kwargs) -> None:
+    """Configure bridge.get_state to always return a fresh state — the
+    tick's ``time`` is regenerated on every call so tests don't go stale
+    while running."""
+    def _factory():
+        return _state(*args, **kwargs)
+    bridge.get_state.side_effect = _factory
+
+
 @pytest.fixture
 def bridge():
     b = MagicMock()
-    b.get_tick.return_value = {"bid": 1.10000, "ask": 1.10002}
+    _set_state(b)
     b.get_account.return_value = {"balance": 10000.0, "equity": 10000.0}
     return b
 
@@ -82,26 +107,26 @@ def test_get_closed_accumulates(broker):
 # ------------------------------------------------------------------ #
 
 def test_buy_fills_at_ask(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     result = broker.place_order("EURUSD", "BUY", 0.01)
     assert result["open_price"] == pytest.approx(1.10020)
 
 
 def test_sell_fills_at_bid(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     result = broker.place_order("EURUSD", "SELL", 0.01)
     assert result["open_price"] == pytest.approx(1.10000)
 
 
 def test_buy_closes_at_bid(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     opened = broker.place_order("EURUSD", "BUY", 0.01)
     closed = broker.close_position(opened["ticket"])
     assert closed["close_price"] == pytest.approx(1.10000)
 
 
 def test_sell_closes_at_ask(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     opened = broker.place_order("EURUSD", "SELL", 0.01)
     closed = broker.close_position(opened["ticket"])
     assert closed["close_price"] == pytest.approx(1.10020)
@@ -109,7 +134,7 @@ def test_sell_closes_at_ask(broker, bridge):
 
 def test_round_trip_buy_no_movement_loses_spread(broker, bridge):
     """With no market movement a BUY round-trip costs the spread."""
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     t = broker.place_order("EURUSD", "BUY", 1.0)
     closed = broker.close_position(t["ticket"])
     # Opened at 1.10020, closed at 1.10000 → -2 pips → -$20 for 1 lot
@@ -117,7 +142,7 @@ def test_round_trip_buy_no_movement_loses_spread(broker, bridge):
 
 
 def test_round_trip_sell_no_movement_loses_spread(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     t = broker.place_order("EURUSD", "SELL", 1.0)
     closed = broker.close_position(t["ticket"])
     # Opened at 1.10000, closed at 1.10020 → -2 pips → -$20 for 1 lot
@@ -125,20 +150,20 @@ def test_round_trip_sell_no_movement_loses_spread(broker, bridge):
 
 
 def test_buy_profits_when_market_rises(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     t = broker.place_order("EURUSD", "BUY", 1.0)
     # Market moves up 10 pips
-    bridge.get_tick.return_value = {"bid": 1.10100, "ask": 1.10120}
+    _set_state(bridge, bid=1.10100, ask=1.10120)
     closed = broker.close_position(t["ticket"])
     # Opened at 1.10020, closed at 1.10100 → +8 pips net → +$80
     assert closed["profit"] == pytest.approx(80.0, abs=0.01)
 
 
 def test_sell_profits_when_market_falls(broker, bridge):
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    _set_state(bridge, bid=1.10000, ask=1.10020)
     t = broker.place_order("EURUSD", "SELL", 1.0)
     # Market moves down 10 pips
-    bridge.get_tick.return_value = {"bid": 1.09900, "ask": 1.09920}
+    _set_state(bridge, bid=1.09900, ask=1.09920)
     closed = broker.close_position(t["ticket"])
     # Opened at 1.10000, closed at 1.09920 → +8 pips net → +$80
     assert closed["profit"] == pytest.approx(80.0, abs=0.01)
@@ -161,7 +186,7 @@ def test_get_account_fallback_on_bridge_exception(bridge, tmp_path):
 
 def test_place_order_raises_on_bridge_exception(bridge, tmp_path):
     """Bridge raising must surface as StaleTickError, not a fake fallback fill."""
-    bridge.get_tick.side_effect = Exception("bridge exploded")
+    bridge.get_state.side_effect = Exception("bridge exploded")
     broker = PaperBroker(
         bridge,
         log_path=tmp_path / "trades.csv",
@@ -176,7 +201,8 @@ def test_place_order_raises_on_bridge_exception(bridge, tmp_path):
 
 
 def test_place_order_raises_on_empty_tick(bridge, tmp_path):
-    bridge.get_tick.return_value = {}
+    bridge.get_state.side_effect = None
+    bridge.get_state.return_value = {"tick": {}, "connected": True, "account": {}}
     broker = PaperBroker(
         bridge,
         log_path=tmp_path / "trades.csv",
@@ -188,10 +214,47 @@ def test_place_order_raises_on_empty_tick(bridge, tmp_path):
 
 def test_place_order_raises_on_symbol_mismatch(bridge, tmp_path):
     """Bridge holds USDJPY tick but bot asks for EURUSD → reject."""
-    bridge.get_tick.return_value = {
-        "symbol": "USDJPY",
-        "bid": 159.878,
-        "ask": 159.881,
+    _set_state(bridge, bid=159.878, ask=159.881, symbol="USDJPY")
+    broker = PaperBroker(
+        bridge,
+        log_path=tmp_path / "trades.csv",
+        state_path=tmp_path / "state" / "paper_broker.json",
+    )
+    with pytest.raises(StaleTickError):
+        broker.place_order("EURUSD", "BUY", 0.01)
+
+
+def test_place_order_raises_when_ea_disconnected(bridge, tmp_path):
+    """EA heartbeat dead → connected=False → StaleTickError even if tick non-empty."""
+    _set_state(bridge, connected=False)
+    broker = PaperBroker(
+        bridge,
+        log_path=tmp_path / "trades.csv",
+        state_path=tmp_path / "state" / "paper_broker.json",
+    )
+    with pytest.raises(StaleTickError):
+        broker.place_order("EURUSD", "BUY", 0.01)
+
+
+def test_place_order_raises_on_stale_tick_time(bridge, tmp_path):
+    """Tick whose own time field is older than LKG_TTL_SECONDS → reject."""
+    _set_state(bridge, tick_time=time.time() - 60.0)
+    broker = PaperBroker(
+        bridge,
+        log_path=tmp_path / "trades.csv",
+        state_path=tmp_path / "state" / "paper_broker.json",
+    )
+    with pytest.raises(StaleTickError):
+        broker.place_order("EURUSD", "BUY", 0.01)
+
+
+def test_place_order_raises_on_missing_symbol_field(bridge, tmp_path):
+    """Tick payload without an explicit symbol field → reject (no fallback)."""
+    bridge.get_state.side_effect = None
+    bridge.get_state.return_value = {
+        "tick": {"bid": 1.10000, "ask": 1.10002, "time": time.time()},
+        "connected": True,
+        "account": {},
     }
     broker = PaperBroker(
         bridge,
@@ -200,6 +263,38 @@ def test_place_order_raises_on_symbol_mismatch(bridge, tmp_path):
     )
     with pytest.raises(StaleTickError):
         broker.place_order("EURUSD", "BUY", 0.01)
+
+
+def test_place_order_raises_outside_sanity_band(bridge, tmp_path):
+    """First valid tick seeds reference; later tick > ±5% off → reject."""
+    state_path = tmp_path / "state" / "paper_broker.json"
+    broker = PaperBroker(
+        bridge,
+        log_path=tmp_path / "trades.csv",
+        state_path=state_path,
+    )
+    # Seed reference around 1.17 (upper end of EURUSD range).
+    _set_state(bridge, bid=1.17000, ask=1.17020)
+    broker.place_order("EURUSD", "BUY", 0.01)
+    # Now bridge serves the bogus 1.10002 fallback — > 5% off reference.
+    _set_state(bridge, bid=1.10000, ask=1.10002)
+    with pytest.raises(StaleTickError):
+        broker.place_order("EURUSD", "BUY", 0.01)
+
+
+def test_reference_price_persists_across_restart(bridge, tmp_path):
+    log = tmp_path / "trades.csv"
+    state = tmp_path / "state" / "paper_broker.json"
+    _set_state(bridge, bid=1.17000, ask=1.17020)
+    broker_a = PaperBroker(bridge, log_path=log, state_path=state)
+    broker_a.place_order("EURUSD", "BUY", 0.01)
+
+    broker_b = PaperBroker(bridge, log_path=log, state_path=state)
+    assert "EURUSD" in broker_b._reference_price
+    # And the post-restart broker still rejects fake fallback prices.
+    _set_state(bridge, bid=1.10000, ask=1.10002)
+    with pytest.raises(StaleTickError):
+        broker_b.place_order("EURUSD", "BUY", 0.01)
 
 
 def test_lkg_cache_serves_recent_blip(bridge, tmp_path):
@@ -213,7 +308,7 @@ def test_lkg_cache_serves_recent_blip(bridge, tmp_path):
     first = broker.place_order("EURUSD", "BUY", 0.01)
     assert first["open_price"] == pytest.approx(1.10002)
     # Bridge now goes silent.
-    bridge.get_tick.side_effect = Exception("transient blip")
+    bridge.get_state.side_effect = Exception("transient blip")
     # Within the 5 s LKG window: still fills using cached prices.
     second = broker.place_order("EURUSD", "BUY", 0.01)
     assert second["open_price"] == pytest.approx(1.10002)
@@ -226,7 +321,7 @@ def test_lkg_cache_expires(bridge, tmp_path, monkeypatch):
         state_path=tmp_path / "state" / "paper_broker.json",
     )
     broker.place_order("EURUSD", "BUY", 0.01)
-    bridge.get_tick.side_effect = Exception("blip")
+    bridge.get_state.side_effect = Exception("blip")
     # Advance the clock past LKG_TTL_SECONDS.
     real_time = time.time
     fake_now = real_time() + broker.LKG_TTL_SECONDS + 1.0
@@ -240,7 +335,7 @@ def test_close_rolls_back_position_on_stale_tick(broker, bridge):
     opened = broker.place_order("EURUSD", "BUY", 0.01)
     # Force the LKG cache to expire so the next tick fetch is fail-closed.
     broker._last_tick.clear()
-    bridge.get_tick.side_effect = Exception("bridge exploded")
+    bridge.get_state.side_effect = Exception("bridge exploded")
     with pytest.raises(StaleTickError):
         broker.close_position(opened["ticket"])
     # Position must still be open.
@@ -371,7 +466,7 @@ def test_partial_close_unknown_ticket_raises(broker):
 def test_partial_close_stale_tick_raises(broker, bridge, monkeypatch):
     t = broker.place_order("EURUSD", "BUY", 1.0)
     broker._last_tick.clear()
-    bridge.get_tick.side_effect = Exception("bridge exploded")
+    bridge.get_state.side_effect = Exception("bridge exploded")
     with pytest.raises(StaleTickError):
         broker.partial_close(t["ticket"], 0.5)
 
