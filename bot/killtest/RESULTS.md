@@ -43,6 +43,31 @@ repo synthetic data and no strategy code**, so they are immune to the regime loo
   (crowded) strategy, unproven after costs. If the trading goal persists, that is the hypothesis
   to test next, as its own small project, not by reviving the M15 machinery.
 
+## Cost-sign-flip (strategy-level, real data)
+Faithful reimplementations of the two families, zero vs realistic retail cost (~1.9 bp round trip):
+
+| TF | Strategy | trades | Sharpe (zero) | Sharpe (cost) | total ret (cost) | honest read |
+|---|---|---|---|---|---|---|
+| **15m** | EMA crossover | 242 | +0.52 | **−2.85** | −3.8% | **DEAD** |
+| **15m** | BB+RSI MR | 166 | −0.67 | **−2.71** | −2.0% | **DEAD** |
+| 1h | EMA crossover | 759 | −0.30 | −1.01 | −18.8% | DEAD |
+| 1h | BB+RSI MR | 574 | +0.76 | +0.27 | +2.7% | noise (see below) |
+| 1d | EMA crossover | 250 | +0.05 | +0.03 | −5.9% | loses money |
+| 1d | BB+RSI MR | 140 | +0.19 | +0.18 | +24% / 22y (~1%/yr) | noise (see below) |
+
+**Honest interpretation — the script's "SURVIVES" flag (Sharpe>0) is naive; none of these is an edge:**
+- **At M15 — the bot's actual timeframe — both strategies are destroyed by cost** (Sharpe
+  collapses to −2.7 / −2.85). This is the decisive result.
+- The positive cells are at H1/D1 (not the bot's timeframe), **in-sample, single-run, undeflated.**
+  We tested 6 cells; the best is Sharpe 0.27 — what the max of 6 noise draws looks like. Under the
+  project's *own* deflated-Sharpe standard (DSR ≥ 0.95) and the honest 491-trial count, a raw
+  0.18–0.27 deflates to clearly negative.
+- 1d EMA "survives" only by the naive flag: its Sharpe is ~0 and its total return is **negative**.
+  1d MR earns ~1%/yr — economically trivial and within noise.
+
+Net: **no strategy clears a real bar on real data; at the bot's M15 timeframe they lose decisively
+after cost.** This confirms the shelve verdict from an independent, strategy-level angle.
+
 ## Caveats (honest)
 - Fast screen, not a full walk-forward. The 15m series is only ~60 days (yfinance cap); the daily
   series is 22 years and the hourly ~2 years, so the M15-is-a-random-walk read is corroborated by
