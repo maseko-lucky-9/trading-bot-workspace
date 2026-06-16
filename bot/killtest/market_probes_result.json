@@ -1,0 +1,80 @@
+[
+  {
+    "timeframe": "1d",
+    "bars": 5848,
+    "ER10_median": 0.2831,
+    "ER10_rwctrl": 0.2954,
+    "ER20_median": 0.1893,
+    "ER20_rwctrl": 0.2152,
+    "ER50_median": 0.119,
+    "ER50_rwctrl": 0.1311,
+    "ar1_beta": -0.00256634,
+    "halflife_bars": 269.7,
+    "acf_lags1_5": [
+      -0.1757,
+      -0.0308,
+      0.006,
+      0.0036,
+      0.0001
+    ],
+    "acf_max_abs_1_20": 0.1757,
+    "VR2": 0.8243,
+    "VR2_rwctrl": 1.0149,
+    "VR5": 0.688,
+    "VR5_rwctrl": 1.0508,
+    "VR10": 0.6548,
+    "VR10_rwctrl": 1.0984
+  },
+  {
+    "timeframe": "1h",
+    "bars": 17263,
+    "ER10_median": 0.2968,
+    "ER10_rwctrl": 0.2814,
+    "ER20_median": 0.2152,
+    "ER20_rwctrl": 0.1959,
+    "ER50_median": 0.1371,
+    "ER50_rwctrl": 0.1237,
+    "ar1_beta": -0.00020561,
+    "halflife_bars": 3370.8,
+    "acf_lags1_5": [
+      -0.0163,
+      -0.01,
+      -0.0078,
+      0.0058,
+      0.0194
+    ],
+    "acf_max_abs_1_20": 0.0216,
+    "VR2": 0.9838,
+    "VR2_rwctrl": 0.9954,
+    "VR5": 0.9583,
+    "VR5_rwctrl": 1.014,
+    "VR10": 0.9692,
+    "VR10_rwctrl": 1.0279
+  },
+  {
+    "timeframe": "15m",
+    "bars": 5629,
+    "ER10_median": 0.2728,
+    "ER10_rwctrl": 0.2928,
+    "ER20_median": 0.1995,
+    "ER20_rwctrl": 0.2139,
+    "ER50_median": 0.1428,
+    "ER50_rwctrl": 0.1312,
+    "ar1_beta": -0.00125192,
+    "halflife_bars": 553.3,
+    "acf_lags1_5": [
+      -0.0302,
+      -0.0104,
+      0.0023,
+      0.0075,
+      -0.0187
+    ],
+    "acf_max_abs_1_20": 0.0302,
+    "VR2": 0.9699,
+    "VR2_rwctrl": 1.0078,
+    "VR5": 0.9447,
+    "VR5_rwctrl": 1.026,
+    "VR10": 0.9397,
+    "VR10_rwctrl": 1.0694
+  }
+]
