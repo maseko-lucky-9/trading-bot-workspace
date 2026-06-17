@@ -3,13 +3,20 @@ PaperBroker — simulates fills against live bridge tick prices.
 
 All fill logic migrated verbatim from OrderManager (US-002).
 
-Resilience guarantees (added 2026-04-29):
+Resilience guarantees (added 2026-04-29, hardened 2026-05-07):
 - Fail-closed pricing: a stale or symbol-mismatched bridge tick raises
   ``StaleTickError`` rather than returning a hard-coded fallback price. A
   short last-known-good cache (``LKG_TTL_SECONDS``) softens transient blips.
-- Restart-safe state: ``_ticket_seq`` and ``_positions`` persist to
-  ``checkpoints/paper_broker.json`` so bot restarts neither collide ticket
-  numbers nor orphan open trades in ``logs/trades.csv``.
+- Layered freshness validation (v5 fix for fake-fill bug at 1.10002):
+    A) reject when ``/state.connected`` is False (EA heartbeat stale);
+    B) reject when ``tick["time"]`` is older than ``LKG_TTL_SECONDS``;
+    C) require explicit ``tick["symbol"]`` match (no defensive fallback);
+    D) ±5% sanity band against a per-symbol reference price seeded from
+       the first valid live tick (persisted across restarts).
+- Restart-safe state: ``_ticket_seq``, ``_positions``, and
+  ``_reference_price`` persist to ``checkpoints/paper_broker.json`` so bot
+  restarts neither collide ticket numbers nor orphan open trades in
+  ``logs/trades.csv``.
 """
 from __future__ import annotations
 
@@ -65,6 +72,7 @@ class PaperBroker:
 
     LKG_TTL_SECONDS = 5.0
     INITIAL_TICKET = 1_000_000
+    SANITY_BAND = 0.05  # reject fills > ±5% from per-symbol reference price
 
     def __init__(
         self,
@@ -84,7 +92,12 @@ class PaperBroker:
         self._positions: dict[int, dict] = {}
         self._closed: list[dict] = []
         self._ticket_seq_value = self.INITIAL_TICKET
+        # _last_tick value: (bid, ask, tick_time_epoch) where tick_time_epoch
+        # is the bridge-reported tick "time" field, NOT the local fetch time.
         self._last_tick: dict[str, tuple[float, float, float]] = {}
+        # Per-symbol reference price (mid) seeded from the first validated
+        # live tick. Persisted so a restart does not lose the guard band.
+        self._reference_price: dict[str, float] = {}
         self._lock = threading.Lock()
 
         self._load_state()
@@ -110,6 +123,7 @@ class PaperBroker:
         payload = {
             "ticket_seq": self._ticket_seq_value,
             "positions": {str(k): v for k, v in self._positions.items()},
+            "reference_price": dict(self._reference_price),
         }
         tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload))
@@ -122,6 +136,9 @@ class PaperBroker:
             data = json.loads(self.state_path.read_text())
             self._ticket_seq_value = int(data["ticket_seq"])
             self._positions = {int(k): v for k, v in (data.get("positions") or {}).items()}
+            self._reference_price = {
+                str(k): float(v) for k, v in (data.get("reference_price") or {}).items()
+            }
         except Exception as exc:
             print(
                 f"WARN: paper_broker state file unreadable ({exc!r}); "
@@ -152,36 +169,64 @@ class PaperBroker:
     # ------------------------------------------------------------------ #
 
     def _current_prices(self, symbol: str) -> tuple[float, float]:
-        """Return (bid, ask) for ``symbol``.
+        """Return (bid, ask) for ``symbol`` after layered freshness checks.
 
-        Raises ``StaleTickError`` when:
-        - the bridge raises or returns an empty tick; OR
-        - the tick reports a different ``symbol`` than requested; OR
-        - bid/ask are zero/missing,
+        A tick is considered live only when ALL of the following hold:
+            A) the bridge ``/state.connected`` flag is True;
+            B) ``tick["time"]`` (epoch seconds) is within
+               ``LKG_TTL_SECONDS`` of local time;
+            C) ``tick["symbol"]`` matches ``symbol`` exactly;
+            D) the mid price is within ``±SANITY_BAND`` of the per-symbol
+               reference price (seeded once from the first valid tick).
 
-        unless a cached last-known-good tick for ``symbol`` is younger than
-        ``LKG_TTL_SECONDS``, in which case it is reused.
+        On a transient blip a previously-cached LKG tick may be reused if
+        its own ``tick["time"]`` is still within ``LKG_TTL_SECONDS``.
+        Otherwise ``StaleTickError`` is raised — never a fallback price.
         """
         try:
-            tick = self.bridge.get_tick(symbol) or {}
+            state = self.bridge.get_state() or {}
         except Exception:
-            tick = {}
-        # Tick may not carry an explicit 'symbol' field (e.g. older bridge
-        # responses, test fixtures). When absent, trust the request.
-        tick_symbol = tick.get("symbol") or symbol
+            state = {}
+        tick = state.get("tick") or {}
+        connected = bool(state.get("connected"))
         bid = float(tick.get("bid") or 0.0)
         ask = float(tick.get("ask") or 0.0)
-        if bid and ask and tick_symbol == symbol:
-            self._last_tick[symbol] = (bid, ask, time.time())
+        tick_symbol = tick.get("symbol")
+        tick_time = float(tick.get("time") or 0.0)
+        now = time.time()
+        tick_age = now - tick_time if tick_time > 0 else float("inf")
+
+        live = (
+            connected
+            and bid > 0.0
+            and ask > 0.0
+            and tick_symbol == symbol
+            and tick_time > 0.0
+            and tick_age <= self.LKG_TTL_SECONDS
+        )
+
+        if live:
+            mid = (bid + ask) / 2.0
+            ref = self._reference_price.get(symbol)
+            if ref is not None and abs(mid - ref) / ref > self.SANITY_BAND:
+                raise StaleTickError(
+                    f"price {mid} for {symbol} outside ±{self.SANITY_BAND:.0%} "
+                    f"of reference {ref}"
+                )
+            if ref is None:
+                self._reference_price[symbol] = mid
+                self._save_state()
+            self._last_tick[symbol] = (bid, ask, tick_time)
             return bid, ask
 
         cached = self._last_tick.get(symbol)
-        if cached is not None and (time.time() - cached[2]) <= self.LKG_TTL_SECONDS:
+        if cached is not None and (now - cached[2]) <= self.LKG_TTL_SECONDS:
             return cached[0], cached[1]
 
         raise StaleTickError(
             f"no fresh tick for {symbol} "
-            f"(bridge_symbol={tick.get('symbol')!r}, bid={bid}, ask={ask})"
+            f"(connected={connected}, tick_symbol={tick_symbol!r}, "
+            f"bid={bid}, ask={ask}, tick_age={tick_age:.1f}s)"
         )
 
     @staticmethod

@@ -1,0 +1,68 @@
+[
+  {
+    "tf": "15m",
+    "strategy": "EMA_crossover",
+    "bars": 5629,
+    "sharpe_zero": 0.516,
+    "sharpe_cost": -2.849,
+    "trades": 242,
+    "ret_zero": 0.0065,
+    "ret_cost": -0.0376,
+    "edge_survives_cost": false
+  },
+  {
+    "tf": "15m",
+    "strategy": "BB_RSI_mean_rev",
+    "bars": 5629,
+    "sharpe_zero": -0.668,
+    "sharpe_cost": -2.714,
+    "trades": 166,
+    "ret_zero": -0.0051,
+    "ret_cost": -0.0203,
+    "edge_survives_cost": false
+  },
+  {
+    "tf": "1h",
+    "strategy": "EMA_crossover",
+    "bars": 17263,
+    "sharpe_zero": -0.304,
+    "sharpe_cost": -1.009,
+    "trades": 759,
+    "ret_zero": -0.0651,
+    "ret_cost": -0.1876,
+    "edge_survives_cost": false
+  },
+  {
+    "tf": "1h",
+    "strategy": "BB_RSI_mean_rev",
+    "bars": 17263,
+    "sharpe_zero": 0.762,
+    "sharpe_cost": 0.267,
+    "trades": 574,
+    "ret_zero": 0.0832,
+    "ret_cost": 0.0271,
+    "edge_survives_cost": true
+  },
+  {
+    "tf": "1d",
+    "strategy": "EMA_crossover",
+    "bars": 5848,
+    "sharpe_zero": 0.051,
+    "sharpe_cost": 0.033,
+    "trades": 250,
+    "ret_zero": -0.0144,
+    "ret_cost": -0.059,
+    "edge_survives_cost": true
+  },
+  {
+    "tf": "1d",
+    "strategy": "BB_RSI_mean_rev",
+    "bars": 5848,
+    "sharpe_zero": 0.194,
+    "sharpe_cost": 0.185,
+    "trades": 140,
+    "ret_zero": 0.2584,
+    "ret_cost": 0.2422,
+    "edge_survives_cost": true
+  }
+]

@@ -1,6 +1,7 @@
 """Tests for OrderManager → broker and tracker wiring."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,11 +12,20 @@ from core.execution.paper_broker import PaperBroker
 from core.performance.tracker import PerformanceTracker
 
 
+def _fresh_state(bid: float = 1.10000, ask: float = 1.10020) -> dict:
+    return {
+        "tick": {"symbol": "EURUSD", "bid": bid, "ask": ask, "time": time.time()},
+        "account": {},
+        "positions": [],
+        "connected": True,
+    }
+
+
 @pytest.fixture
 def bridge():
     b = MagicMock()
     b.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
-    b.get_state.return_value = {"positions": [], "account": {}}
+    b.get_state.side_effect = lambda: _fresh_state()
     return b
 
 
@@ -110,7 +120,7 @@ def test_partial_close_position_stays_open(om):
 
 def test_set_breakeven_buy_moves_sl_above_entry(om, bridge):
     from core.execution.paper_broker import PIP_SIZE
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    bridge.get_state.side_effect = lambda: _fresh_state(bid=1.10000, ask=1.10020)
     manager, _ = om
     t = manager.buy("EURUSD", 0.01)["ticket"]
     entry = next(p["open_price"] for p in manager.get_positions() if p["ticket"] == t)
@@ -121,7 +131,7 @@ def test_set_breakeven_buy_moves_sl_above_entry(om, bridge):
 
 def test_set_breakeven_sell_moves_sl_below_entry(om, bridge):
     from core.execution.paper_broker import PIP_SIZE
-    bridge.get_tick.return_value = {"bid": 1.10000, "ask": 1.10020}
+    bridge.get_state.side_effect = lambda: _fresh_state(bid=1.10000, ask=1.10020)
     manager, _ = om
     t = manager.sell("EURUSD", 0.01)["ticket"]
     entry = next(p["open_price"] for p in manager.get_positions() if p["ticket"] == t)
